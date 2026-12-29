@@ -1,0 +1,92 @@
+spring:
+  application:
+    name: crosschecklab
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:crosschecklab}?sslmode=${DB_SSLMODE:disable}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    hibernate:
+      ddl-auto: validate   # 스키마는 Flyway가 관리, JPA는 검증만
+    properties:
+      hibernate:
+        format_sql: true
+    open-in-view: false
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+
+  servlet:
+    multipart:
+      # Spring's multipart parser applies this before the per-file domain guard.
+      # It must admit the advertised 100-file batch; ProductDocumentService still rejects each file above 10MB.
+      max-file-size: 1024MB
+      max-request-size: 1024MB
+
+# 외부 ai-service(FastAPI Mock) 호출 설정. Provider 교체 시 여기만 바꾼다.
+ai-service:
+  # 요청 본문에 확정 텍스트와 근거 문서 원문이 실린다.
+  # 로컬(localhost)이 아니면 https 만 허용하며, 아니면 기동 시점에 실패한다.
+  base-url: ${AI_SERVICE_URL:http://localhost:8000}
+  # Docker Compose 내부 네트워크의 평문 HTTP를 로컬 데모에서만 명시적으로 허용한다.
+  # 실제 배포 환경에서는 반드시 false로 두고 HTTPS를 사용한다.
+  allow-insecure-http: ${AI_SERVICE_ALLOW_INSECURE_HTTP:false}
+  connect-timeout: 2s
+  read-timeout: ${AI_SERVICE_READ_TIMEOUT:180s}
+  # X-Demo-Scenario 헤더가 없을 때 사용할 기본 Fixture 시나리오
+  default-scenario-code: GUARANTEE_MISUNDERSTANDING_HIGH
+
+ocr:
+  base-url: ${OCR_WORKER_URL:http://localhost:8081}
+  allow-insecure-http: ${OCR_WORKER_ALLOW_INSECURE_HTTP:false}
+  bearer-token: ${OCR_WORKER_TOKEN:crosschecklab-local-ocr-token}
+  connect-timeout: ${OCR_WORKER_CONNECT_TIMEOUT:2s}
+  request-timeout: ${OCR_WORKER_REQUEST_TIMEOUT:45s}
+  routing:
+    minimum-text-codepoints: 32
+    minimum-readable-ratio: 0.70
+    render-dpi: 300
+    language: kor+eng
+  confidence:
+    minimum: 0
+    maximum: 100
+
+document-batch:
+  # Default 5m total wall-clock budget for one document extraction lifecycle, not a per-page timeout
+  # or a guarantee that an arbitrary number of pages will finish. It must exceed the OCR
+  # request timeout and may not exceed the 10m lease minus the worker's 30s cleanup margin.
+  extraction-timeout: ${DOCUMENT_BATCH_EXTRACTION_TIMEOUT:5m}
+
+rag:
+  ollama:
+    base-url: http://localhost:11434
+    embedding-model: bge-m3:latest
+    embedding-dimension: 1024
+    connect-timeout: 2s
+    read-timeout: 30s
+  retrieval-version: rag-v1
+
+server:
+  port: 8080
+  tomcat:
+    # The connector's default form POST cap is below a valid 100-file multipart request.
+    # ProductDocumentService remains the 10MB-per-file authority.
+    max-http-form-post-size: 1024MB
+    max-swallow-size: 1024MB
+    max-part-count: 100
+
+logging:
+  level:
+    org.hibernate.SQL: debug
+    com.crosschecklab.domain.document.batch.DocumentBatchWorker: info
+    com.crosschecklab.domain.document.DocumentExtractionTransitions: info
+    com.crosschecklab.domain.document.batch.DocumentBatchClaimRepository: info
+
+  # 로그 라인마다 traceId 를 찍어서 요청 단위로 추적
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"
